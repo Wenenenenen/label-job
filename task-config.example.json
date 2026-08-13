@@ -1,0 +1,26 @@
+{
+  "task_id": "填写平台分包ID",
+  "track": "2d",
+  "level": "L3",
+  "author": "填写制作人姓名",
+  "qc_by": "填写质检人员姓名",
+  "req_type": "填写平台需求类型",
+  "scene": "填写平台细分场景",
+  "tech": ["HTML5", "CSS3", "JavaScript"],
+  "has_ref_image": false,
+  "prompt_file": "original-prompt.md",
+  "assets_directory": "",
+  "task_root": "E:\\WorkSpace\\jianzhi\\2d3d",
+  "model": "opus",
+  "ai_model": "Claude Opus 5 + Claude Code",
+  "permission_mode": "acceptEdits",
+  "build": {
+    "type": "auto",
+    "entry": "",
+    "seed": null
+  },
+  "automation": {
+    "open_page_after_round": true,
+    "package_when_passed": true
+  }
+}

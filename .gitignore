@@ -1,0 +1,6 @@
+output/
+node_modules/
+*.zip
+task-config.json
+original-prompt.md
+jobs/
