@@ -15,6 +15,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
 import { verifyBrowser } from './browser.js';
+import { cleanCrashDumpFiles } from './cleanup.js';
 import { LOCKFILE_NAMES, MIN_ROUNDS } from './constants.js';
 import { findInstalledBrowsers, writeEnvironmentSnapshot } from './env.js';
 import { initializeTask } from './init.js';
@@ -445,9 +446,11 @@ async function copyDirectoryContents(source, destination, options = {}) {
   const entries = await readdir(source, { withFileTypes: true });
   for (const entry of entries) {
     if (options.excludeNames?.has(entry.name.toLocaleLowerCase())) continue;
+    if (/\.stackdump$/iu.test(entry.name)) continue;
     await cp(path.join(source, entry.name), path.join(destination, entry.name), {
       recursive: true,
       force: true,
+      filter: (sourcePath) => !/\.stackdump$/iu.test(path.basename(sourcePath)),
     });
   }
 }
@@ -474,6 +477,7 @@ function runConfiguredCommand(command, cwd) {
 export async function performBuild(taskDirectory, config, options = {}) {
   const sourceDirectory = path.join(taskDirectory, 'workspace', 'src');
   const distDirectory = path.join(taskDirectory, 'workspace', 'dist');
+  await cleanCrashDumpFiles(taskDirectory);
   let build = config.build ?? {};
   let buildType = build.type ?? 'auto';
   if (buildType === 'auto') {
@@ -515,6 +519,7 @@ export async function performBuild(taskDirectory, config, options = {}) {
       sourceDirectory,
     );
     console.log(`离线入口已处理：内联 ${offline.inlinedScripts} 个脚本、${offline.inlinedStyles} 个样式表。`);
+    await cleanCrashDumpFiles(taskDirectory);
     return runEntry;
   } else {
     const workingDirectory = path.resolve(taskDirectory, build.working_directory ?? 'workspace/src');
@@ -560,6 +565,7 @@ export async function performBuild(taskDirectory, config, options = {}) {
       workingDirectory,
     );
     console.log(`离线入口已处理：内联 ${offline.inlinedScripts} 个脚本、${offline.inlinedStyles} 个样式表。`);
+    await cleanCrashDumpFiles(taskDirectory);
     return runEntry;
   }
 }

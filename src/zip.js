@@ -1,11 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
+import { cleanCrashDumpFiles } from './cleanup.js';
 import { escapePowerShellLiteral, pathExists } from './utils.js';
 
 export async function createTaskZip(taskDirectory, outputPath, options = {}) {
   const task = path.resolve(taskDirectory);
   const output = path.resolve(outputPath ?? `${task}.zip`);
+  await cleanCrashDumpFiles(task);
   if (await pathExists(output)) {
     if (!options.force) {
       throw new Error(`压缩包已存在：${output}；如需覆盖请添加 --force`);

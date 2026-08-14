@@ -30,13 +30,22 @@ test('无法自动确定入口时识别为网页填写动作', () => {
 test('网页控制台能够启动、返回任务列表且前端脚本语法有效', async () => {
   const { server, url } = await startDashboard({ port: 0, open: false });
   const taskId = String(Date.now());
+  const newerTaskId = String(Number(taskId) + 1);
   const profileDirectory = path.join(jobsDirectory, taskId);
+  const newerProfileDirectory = path.join(jobsDirectory, newerTaskId);
   try {
     const html = await (await fetch(url)).text();
     const script = /<script>([\s\S]*?)<\/script>/u.exec(html)?.[1];
     assert.ok(script);
     assert.doesNotThrow(() => new Function(script));
+    assert.match(html, /color-scheme:light/u);
     assert.match(html, /grid-template-columns:minmax\(0,1fr\)/u);
+    assert.match(html, /class="delivered-shelf"/u);
+    assert.match(html, /class="compact-task"/u);
+    assert.match(html, /\.compact-task\{width:auto;min-width:92px/u);
+    assert.match(html, /white-space:nowrap;overflow:visible;text-overflow:clip/u);
+    assert.match(html, /function collapseDelivered/u);
+    assert.match(html, /function expandDelivered/u);
     assert.match(html, /<details class="logs-panel"'\+logOpen/u);
     assert.match(html, /delivery_complete\|\|task\.zip_exists/u);
     const data = await (await fetch(`${url}/api/tasks`)).json();
@@ -53,8 +62,21 @@ test('网页控制台能够启动、返回任务列表且前端脚本语法有�
     assert.ok(listed.every((response) => response.status === 200));
     const detail = await (await fetch(`${url}/api/tasks/${taskId}/detail`)).json();
     assert.equal(String(detail.config.task_id), taskId);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const newerCreated = await fetch(`${url}/api/tasks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task_id: newerTaskId }),
+    });
+    assert.equal(newerCreated.status, 201);
+    const sorted = (await (await fetch(`${url}/api/tasks`)).json()).tasks;
+    assert.ok(
+      sorted.findIndex((task) => task.task_id === newerTaskId)
+        < sorted.findIndex((task) => task.task_id === taskId),
+    );
   } finally {
     await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
     await rm(profileDirectory, { recursive: true, force: true });
+    await rm(newerProfileDirectory, { recursive: true, force: true });
   }
 });

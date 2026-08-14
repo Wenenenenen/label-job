@@ -4,3 +4,4 @@ node_modules/
 task-config.json
 original-prompt.md
 jobs/
+*.stackdump

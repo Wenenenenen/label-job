@@ -15,6 +15,7 @@ import {
   syncLockfile,
   statePathForTask,
 } from '../src/auto.js';
+import { cleanCrashDumpFiles } from '../src/cleanup.js';
 import { MIN_ROUNDS } from '../src/constants.js';
 import { makeEntryOfflineRunnable } from '../src/offline.js';
 import { readJson, writeJson, writeManifestJson } from '../src/utils.js';
@@ -40,6 +41,24 @@ test('不同任务目录使用相互隔离的监控状态文件', () => {
   assert.notEqual(first, second);
   assert.notEqual(first, third);
   assert.match(first, /40001-[a-f\d]{12}\.json$/u);
+});
+
+test('构建前后能够清理源码和产物中的 shell 崩溃转储', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'label-job-stackdump-'));
+  const sourceDump = path.join(root, 'workspace', 'src', 'sh.exe.stackdump');
+  const distDump = path.join(root, 'workspace', 'dist', 'nested', 'sh.exe.stackdump');
+  try {
+    await mkdir(path.dirname(sourceDump), { recursive: true });
+    await mkdir(path.dirname(distDump), { recursive: true });
+    await writeFile(sourceDump, 'shell crash', 'utf8');
+    await writeFile(distDump, 'shell crash', 'utf8');
+    const removed = await cleanCrashDumpFiles(root);
+    assert.equal(removed.length, 2);
+    await assert.rejects(readFile(sourceDump, 'utf8'), { code: 'ENOENT' });
+    await assert.rejects(readFile(distDump, 'utf8'), { code: 'ENOENT' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('manifest 技术栈数组固定写在一行', async () => {
