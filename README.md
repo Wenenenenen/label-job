@@ -270,7 +270,7 @@ qc/self_check.md
 
 网页控制台或后台流程意外关闭但任务尚未交付时，重新双击 `label-job.exe`；源码方式则重新双击 `run-task.cmd`。在对应任务卡点击“启动 / 恢复任务”，程序会根据任务状态和 `session_id.txt` 恢复原 Claude session，不重新创建另一个任务。
 
-如果在第一轮尚未完成、`session_id.txt` 仍为空时中断，程序会从该任务独立的临时状态文件恢复原 session，并校验任务目录、manifest 和 Claude 本地 JSONL 轨迹路径，避免跨任务混用 session。只有原 Claude 本地轨迹确实不存在或任务标识不匹配时才拒绝自动恢复。
+对应的 Claude JSONL 轨迹文件一旦真实出现，程序就会立即把 session 写入 `session_id.txt`，不再等待整轮构建、截图和页面确认完成。首次检测尚未来得及执行时如果发生中断，程序仍会从该任务独立的临时状态文件恢复原 session，并校验任务目录、manifest 和 Claude 本地 JSONL 轨迹路径，避免跨任务混用 session。只有原 Claude 本地轨迹确实不存在或任务标识不匹配时才拒绝自动恢复。
 
 任务卡可以展开“运行日志”查看构建或质检错误。缺少截图、入口不正确或页面构建失败时，程序保持任务目录，不生成正式 ZIP，修正后再次恢复即可。
 

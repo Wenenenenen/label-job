@@ -14,6 +14,7 @@ import {
   normalizePromptForClaude,
   performBuild,
   prepareOriginalPrompt,
+  registerSessionIfTranscriptExists,
   resolveEntryFile,
   syncLockfile,
   statePathForTask,
@@ -194,6 +195,34 @@ test('第一轮中断后能够从任务状态恢复原 Claude session', async ()
     assert.equal(resumed.sessionId, sessionId);
     assert.equal(resumed.taskDirectory, taskDirectory);
     assert.equal(resumed.transcriptPath, transcriptPath);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Claude JSONL 出现后立即登记 session 而不等待整轮完成', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'label-job-register-early-'));
+  try {
+    const taskDirectory = path.join(root, '8');
+    const transcriptPath = path.join(root, 'claude', 'session.jsonl');
+    const sessionId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    await mkdir(taskDirectory, { recursive: true });
+    await writeFile(path.join(taskDirectory, 'session_id.txt'), '', 'utf8');
+    assert.equal(
+      await registerSessionIfTranscriptExists(taskDirectory, sessionId, transcriptPath),
+      false,
+    );
+    assert.equal(await readFile(path.join(taskDirectory, 'session_id.txt'), 'utf8'), '');
+    await mkdir(path.dirname(transcriptPath), { recursive: true });
+    await writeFile(transcriptPath, '{"type":"user"}\n', 'utf8');
+    assert.equal(
+      await registerSessionIfTranscriptExists(taskDirectory, sessionId, transcriptPath),
+      true,
+    );
+    assert.equal(
+      await readFile(path.join(taskDirectory, 'session_id.txt'), 'utf8'),
+      `${sessionId}\n`,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

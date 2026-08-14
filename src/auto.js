@@ -884,6 +884,16 @@ async function copyActiveTrajectory(source, taskDirectory, sessionId) {
   return destination;
 }
 
+export async function registerSessionIfTranscriptExists(
+  taskDirectory,
+  sessionId,
+  transcriptPath,
+) {
+  if (!await pathExists(transcriptPath)) return false;
+  await registerSession(taskDirectory, sessionId);
+  return true;
+}
+
 export async function canReuseIncompleteTask(taskDirectory, config) {
   if (!await pathExists(taskDirectory)) return false;
   try {
@@ -1052,7 +1062,11 @@ async function confirmPromptSent(context, roundNumber) {
     await waitForUserConfirmation(
       `请确认第 ${roundNumber} 轮 Prompt 已经在 Claude 窗口中发送`,
     );
-    if (await pathExists(context.transcriptPath)) return;
+    if (await registerSessionIfTranscriptExists(
+      context.taskDirectory,
+      context.sessionId,
+      context.transcriptPath,
+    )) return;
     console.error('尚未发现当前 session 的轨迹文件，请检查 Claude 窗口后重新确认。');
   }
 }
@@ -1290,6 +1304,9 @@ async function runAutomaticTaskCore(configPath) {
     });
   }
   const transcriptMetadata = await pathExists(transcriptPath) ? await stat(transcriptPath) : null;
+  if (transcriptMetadata) {
+    await registerSessionIfTranscriptExists(taskDirectory, sessionId, transcriptPath);
+  }
   const savedState = attachedSession?.state ?? resumableSession?.savedState ?? {};
   const context = {
     config,
