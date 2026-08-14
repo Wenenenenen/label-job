@@ -1,20 +1,20 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { MIN_ROUNDS } from './constants.js';
 import { countConfirmedRoundScreenshots } from './rounds.js';
 import { findInstalledBrowsers } from './env.js';
+import {
+  applicationRoot,
+  automaticTaskInvocation,
+  readApplicationText,
+} from './runtime.js';
 import { pathExists, readJson, writeJson } from './utils.js';
 
-const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
-const toolRoot = path.resolve(moduleDirectory, '..');
-const cliPath = path.join(toolRoot, 'bin', 'label-job.js');
+const toolRoot = applicationRoot;
 const jobsRoot = path.join(toolRoot, 'jobs');
-const configTemplate = path.join(toolRoot, 'task-config.example.json');
-const promptTemplate = path.join(toolRoot, 'original-prompt.example.md');
 const legacyConfigPath = path.join(toolRoot, 'task-config.json');
 const legacyPromptPath = path.join(toolRoot, 'original-prompt.md');
 const activeTasks = new Map();
@@ -74,10 +74,10 @@ async function importLegacyProfile() {
     delete config.automation.capture_claude_window;
   }
   await writeJson(path.join(profileDirectory, 'task-config.json'), config);
-  await copyFile(
-    await pathExists(legacyPromptPath) ? legacyPromptPath : promptTemplate,
-    path.join(profileDirectory, 'original-prompt.md'),
-  );
+  const prompt = await pathExists(legacyPromptPath)
+    ? await readFile(legacyPromptPath, 'utf8')
+    : await readApplicationText('original-prompt.example.md');
+  await writeFile(path.join(profileDirectory, 'original-prompt.md'), prompt, 'utf8');
   return taskId;
 }
 
@@ -140,8 +140,7 @@ async function taskSummary(taskId) {
     task_directory: taskDirectory,
     task_exists: await pathExists(taskDirectory),
     zip_exists: await pathExists(`${taskDirectory}.zip`),
-    prompt_ready: await pathExists(promptPath)
-      && (await readFile(promptPath, 'utf8')).trim().length >= 20,
+    prompt_ready: await pathExists(promptPath),
     runtime: publicRuntime(activeTasks.get(taskId)),
   };
 }
@@ -165,12 +164,14 @@ async function createDashboardTaskCore(taskId) {
     if (await pathExists(configPath) && await pathExists(promptPath)) {
       throw new Error(`任务配置已经存在：${taskId}`);
     }
-    const config = await readJson(configTemplate);
+    const config = JSON.parse(await readApplicationText('task-config.example.json'));
     config.task_id = String(taskId);
     config.prompt_file = 'original-prompt.md';
     config.build = { type: 'auto', entry: '', seed: null };
     config.automation = { open_page_after_round: true, package_when_passed: true };
-    if (!await pathExists(promptPath)) await copyFile(promptTemplate, promptPath);
+    if (!await pathExists(promptPath)) {
+      await writeFile(promptPath, await readApplicationText('original-prompt.example.md'), 'utf8');
+    }
     if (!await pathExists(configPath)) await writeJson(configPath, config);
     return await taskSummary(String(taskId));
   }
@@ -178,13 +179,17 @@ async function createDashboardTaskCore(taskId) {
   const temporaryDirectory = path.join(jobsRoot, `.creating-${taskId}-${randomUUID()}`);
   await mkdir(temporaryDirectory, { recursive: false });
   try {
-    const config = await readJson(configTemplate);
+    const config = JSON.parse(await readApplicationText('task-config.example.json'));
     config.task_id = String(taskId);
     config.prompt_file = 'original-prompt.md';
     config.build = { type: 'auto', entry: '', seed: null };
     config.automation = { open_page_after_round: true, package_when_passed: true };
     await writeJson(path.join(temporaryDirectory, 'task-config.json'), config);
-    await copyFile(promptTemplate, path.join(temporaryDirectory, 'original-prompt.md'));
+    await writeFile(
+      path.join(temporaryDirectory, 'original-prompt.md'),
+      await readApplicationText('original-prompt.example.md'),
+      'utf8',
+    );
     await rename(temporaryDirectory, profileDirectory);
   } finally {
     await rm(temporaryDirectory, { recursive: true, force: true }).catch(() => {});
@@ -231,7 +236,8 @@ function startTask(taskId) {
   const existing = activeTasks.get(taskId);
   if (existing?.running) throw new Error('该任务已经在运行');
   const configPath = path.join(jobsRoot, taskId, 'task-config.json');
-  const child = spawn(process.execPath, [cliPath, 'auto', configPath], {
+  const invocation = automaticTaskInvocation(configPath);
+  const child = spawn(invocation.command, invocation.args, {
     cwd: toolRoot,
     env: { ...process.env, LABEL_JOB_WEB_CONTROL: '1' },
     stdio: ['pipe', 'pipe', 'pipe'],

@@ -8,9 +8,12 @@ import {
   configuredRunEntry,
   detectBuildConfiguration,
   encodeClaudeProjectDirectory,
+  fileOpenInvocation,
+  findResumableSession,
   isValidPngScreenshot,
   normalizePromptForClaude,
   performBuild,
+  prepareOriginalPrompt,
   resolveEntryFile,
   syncLockfile,
   statePathForTask,
@@ -122,6 +125,78 @@ test('能够清理平台复制产生的行首 Markdown 反斜杠', () => {
     normalizePromptForClaude(prompt),
     '功能要求：\n- 第一项\n  * 第二项\n1. 第三项\nanother\\_response\n\\\\server',
   );
+});
+
+test('原始 Prompt 不限制最短长度但仍拒绝未替换模板', () => {
+  assert.equal(prepareOriginalPrompt('改'), '改');
+  assert.equal(prepareOriginalPrompt('改颜色'), '改颜色');
+  assert.throws(() => prepareOriginalPrompt(''), /尚未填写/u);
+  assert.throws(() => prepareOriginalPrompt('  \r\n  '), /尚未填写/u);
+  assert.throws(
+    () => prepareOriginalPrompt('请删除本行，然后完整粘贴平台原始 Prompt。'),
+    /尚未填写/u,
+  );
+});
+
+test('最终截图在 Windows 中使用默认图片程序打开', () => {
+  const target = 'E:\\tasks\\8\\screenshots\\final_screenshot.png';
+  assert.deepEqual(fileOpenInvocation(target, 'win32'), {
+    command: 'rundll32.exe',
+    args: ['url.dll,FileProtocolHandler', path.resolve(target)],
+  });
+});
+
+test('第一轮中断后能够从任务状态恢复原 Claude session', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'label-job-resume-state-'));
+  try {
+    const configDirectory = path.join(root, 'jobs', '8');
+    const taskRoot = path.join(root, 'tasks');
+    const taskDirectory = path.join(taskRoot, '8');
+    const homeDirectory = path.join(root, 'home');
+    const sessionId = 'cf1fc092-46d9-4fb5-a6ab-1313a2fd29ad';
+    const cwd = path.join(taskDirectory, 'workspace', 'src');
+    const transcriptPath = path.join(
+      homeDirectory,
+      '.claude',
+      'projects',
+      encodeClaudeProjectDirectory(cwd),
+      `${sessionId}.jsonl`,
+    );
+    const statePath = path.join(root, 'task-state.json');
+    const config = {
+      task_id: '8',
+      track: '2d',
+      level: 'L2',
+      task_root: taskRoot,
+    };
+    await mkdir(configDirectory, { recursive: true });
+    await mkdir(cwd, { recursive: true });
+    await mkdir(path.dirname(transcriptPath), { recursive: true });
+    await writeJson(path.join(taskDirectory, 'manifest.json'), {
+      task_id: '8',
+      track: '2d',
+      level: 'L2',
+    });
+    await writeFile(path.join(taskDirectory, 'session_id.txt'), '', 'utf8');
+    await writeFile(transcriptPath, '', 'utf8');
+    await writeJson(statePath, {
+      session_id: sessionId,
+      transcript_path: transcriptPath,
+      task_directory: taskDirectory,
+      evidence_rounds: 0,
+    });
+    const resumed = await findResumableSession(
+      config,
+      configDirectory,
+      statePath,
+      { homeDirectory },
+    );
+    assert.equal(resumed.sessionId, sessionId);
+    assert.equal(resumed.taskDirectory, taskDirectory);
+    assert.equal(resumed.transcriptPath, transcriptPath);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('运行入口由 JSON 构建配置决定', () => {

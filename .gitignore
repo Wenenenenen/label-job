@@ -5,3 +5,5 @@ task-config.json
 original-prompt.md
 jobs/
 *.stackdump
+.exe-build/
+release/

@@ -135,6 +135,43 @@ export function normalizePromptForClaude(value) {
   );
 }
 
+export function prepareOriginalPrompt(value) {
+  const normalized = normalizePromptForClaude(value);
+  if (normalized.trim() === ''
+    || /请删除本行|完整粘贴平台原始|填写原始/iu.test(normalized)) {
+    throw new Error('原始 Prompt 尚未填写');
+  }
+  return normalized;
+}
+
+export function fileOpenInvocation(filePath, platform = process.platform) {
+  const target = path.resolve(filePath);
+  if (platform === 'win32') {
+    return {
+      command: 'rundll32.exe',
+      args: ['url.dll,FileProtocolHandler', target],
+    };
+  }
+  if (platform === 'darwin') return { command: 'open', args: [target] };
+  return { command: 'xdg-open', args: [target] };
+}
+
+async function openLocalFile(filePath) {
+  const invocation = fileOpenInvocation(filePath);
+  await new Promise((resolve, reject) => {
+    const child = spawn(invocation.command, invocation.args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+    child.once('error', reject);
+  });
+}
+
 export function resolveEntryFile(config) {
   const value = String(config.build?.entry ?? 'index.html').trim().replaceAll('\\', '/');
   const segments = value.split('/');
@@ -949,7 +986,7 @@ async function inferSavedEvidence(taskDirectory, transcriptPath) {
   };
 }
 
-async function findResumableSession(config, configDirectory) {
+export async function findResumableSession(config, configDirectory, statePath = null, options = {}) {
   try {
     const taskRoot = resolveFromConfig(configDirectory, config.task_root);
     const taskDirectory = path.join(taskRoot, config.task_id);
@@ -960,20 +997,44 @@ async function findResumableSession(config, configDirectory) {
       || manifest.level !== config.level) {
       return null;
     }
+    const homeDirectory = options.homeDirectory ?? os.homedir();
+    const cwd = path.join(taskDirectory, 'workspace', 'src');
+    const projectDirectory = path.join(
+      homeDirectory,
+      '.claude',
+      'projects',
+      encodeClaudeProjectDirectory(cwd),
+    );
+    if (statePath && await pathExists(statePath)) {
+      const state = await readJson(statePath).catch(() => null);
+      const stateSessionId = String(state?.session_id ?? '').trim();
+      const stateTaskDirectory = String(state?.task_directory ?? '').trim();
+      const expectedTranscriptPath = path.join(projectDirectory, `${stateSessionId}.jsonl`);
+      const declaredTranscriptPath = String(state?.transcript_path ?? '').trim();
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(stateSessionId)
+        && stateTaskDirectory !== ''
+        && path.normalize(path.resolve(stateTaskDirectory)) === path.normalize(path.resolve(taskDirectory))
+        && (declaredTranscriptPath === ''
+          || path.normalize(declaredTranscriptPath) === path.normalize(expectedTranscriptPath))
+        && await pathExists(expectedTranscriptPath)) {
+        return {
+          taskDirectory,
+          sessionId: stateSessionId,
+          transcriptPath: expectedTranscriptPath,
+          savedState: {
+            ...state,
+            ...await inferSavedEvidence(taskDirectory, expectedTranscriptPath),
+          },
+        };
+      }
+    }
     const sessions = (await readFile(path.join(taskDirectory, 'session_id.txt'), 'utf8'))
       .split(/\r?\n/u)
       .map((item) => item.trim())
       .filter(Boolean);
     const sessionId = sessions.at(-1);
     if (!sessionId) return null;
-    const cwd = path.join(taskDirectory, 'workspace', 'src');
-    const transcriptPath = path.join(
-      os.homedir(),
-      '.claude',
-      'projects',
-      encodeClaudeProjectDirectory(cwd),
-      `${sessionId}.jsonl`,
-    );
+    const transcriptPath = path.join(projectDirectory, `${sessionId}.jsonl`);
     if (!await pathExists(transcriptPath)) return null;
     return {
       taskDirectory,
@@ -1082,6 +1143,12 @@ async function finalizeTask(context) {
     throw new Error(`最终程序截图失败：${browserResult.stderr || '未知原因'}`);
   }
   console.log(`最终程序截图完成：${browserResult.screenshot}`);
+  try {
+    await openLocalFile(browserResult.screenshot);
+    console.log(`最终程序截图已自动打开：${browserResult.screenshot}`);
+  } catch (error) {
+    console.error(`最终程序截图自动打开失败，请手动查看：${browserResult.screenshot}（${error.message}）`);
+  }
   await waitForScreenshotConfirmation(
     browserResult.screenshot,
     true,
@@ -1117,10 +1184,7 @@ async function prepareTask(config, configDirectory) {
   const taskDirectory = path.join(taskRoot, config.task_id);
   if (!await pathExists(promptFile)) throw new Error(`原始 Prompt 文件不存在：${promptFile}`);
   const rawOriginalPrompt = await readFile(promptFile, 'utf8');
-  const originalPrompt = normalizePromptForClaude(rawOriginalPrompt);
-  if (originalPrompt.trim().length < 20 || /请删除本行|完整粘贴平台原始|填写原始/iu.test(originalPrompt)) {
-    throw new Error('原始 Prompt 尚未填写或内容过短');
-  }
+  const originalPrompt = prepareOriginalPrompt(rawOriginalPrompt);
   if (originalPrompt !== rawOriginalPrompt) {
     console.log('检测到平台复制产生的行首 Markdown 反斜杠，传给 Claude 前已自动清理。');
   }
@@ -1189,7 +1253,7 @@ async function runAutomaticTaskCore(configPath) {
   const attachedSession = await findAttachableSession(config, configDirectory, statePath);
   const resumableSession = attachedSession
     ? null
-    : await findResumableSession(config, configDirectory);
+    : await findResumableSession(config, configDirectory, statePath);
   let taskDirectory;
   let sessionId;
   let launched;

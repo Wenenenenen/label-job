@@ -26,6 +26,24 @@ node .\bin\label-job.js doctor
 
 ## 二、打开网页控制台
 
+### Windows EXE 方式
+
+已经生成 EXE 时，直接双击：
+
+```text
+release\label-job.exe
+```
+
+不带参数启动 EXE 会自动启动网页控制台并打开浏览器。首次启动时，程序在 EXE 所在目录创建 `jobs`；启动阶段发生异常时，错误会追加到同目录的 `label-job.log`，并显示错误提示窗口。
+
+EXE 所在目录的 `jobs/<task_id>` 只保存控制台使用的 `task-config.json` 和 `original-prompt.md`。真正的作业目录、截图、轨迹、源码、构建产物和最终 ZIP 仍保存到该任务配置的 `task_root/<task_id>`；`task_root` 使用绝对路径时不受 EXE 放置位置影响。
+
+EXE 已经包含本工具自身所需的 Node.js 运行时、程序代码和新建任务模板，因此启动控制台不需要执行 npm 命令。但是 Claude 生成 Vite、Webpack 等工程后仍然需要调用本机 Node.js/npm 进行安装和构建，电脑仍需安装 Node.js、Claude Code、Chrome 或 Edge。
+
+EXE 没有商业代码签名证书。从网络下载后，Windows SmartScreen 可能在第一次启动时显示来源提示；请核对同目录 `SHA256SUMS.txt` 后再选择运行。
+
+### 源码方式
+
 日常直接双击：
 
 ```text
@@ -42,6 +60,29 @@ node .\bin\label-job.js dashboard
 ```
 
 旧命令行界面仍可通过 `run-task-cli.cmd` 使用，但日常作业无需使用。
+
+### 构建 Windows EXE
+
+开发者在项目根目录双击：
+
+```text
+build-exe.cmd
+```
+
+脚本会在首次构建时自动安装构建依赖，然后依次完成代码合并、模板嵌入、Node SEA 数据生成、EXE 注入和启动自检。最终产物为：
+
+```text
+release/label-job.exe
+release/SHA256SUMS.txt
+```
+
+也可以在终端执行同一构建：
+
+```powershell
+npm run build:exe
+```
+
+每次构建只覆盖 `release/label-job.exe` 和 `release/SHA256SUMS.txt`，不会删除 `release/jobs`、`label-job.log` 或其他已有文件。构建 EXE 必须在 Windows 上进行，EXE 架构与构建时使用的 Node.js 架构一致。
 
 ## 三、新建和填写任务
 
@@ -93,7 +134,7 @@ jobs/<task_id>/original-prompt.md
 
 ### 2. 填写平台原始 Prompt
 
-在同一个网页编辑窗口完整粘贴平台原始 Prompt。程序会清除复制过程中列表行首多出的 Markdown 转义反斜杠，但不会改写正文内容。
+在同一个网页编辑窗口粘贴平台原始 Prompt。程序不校验最短字数，一个字的非空 Prompt 也可以使用；空内容或纯空白内容会被阻止，并且必须删除模板自带的“请删除本行，然后完整粘贴”提示。程序会清除复制过程中列表行首多出的 Markdown 转义反斜杠，但不会改写其他正文内容。
 
 填写完成后点击“保存”。
 
@@ -142,7 +183,7 @@ LABEL-JOB-CLAUDE-<task_id>
 
 如果截图工具先在 `screenshots` 目录生成了 `Snipaste_*.png` 等名称，点击确认后程序会尝试采用最新的非标准 PNG，并规范复制成本轮文件名。
 
-最终 `screenshots/final_screenshot.png` 截取的是实际运行程序，由程序自动生成；网页只要求人工确认内容正确。
+最终 `screenshots/final_screenshot.png` 截取的是实际运行程序，由程序自动生成。截图完成后程序会立即用 Windows 默认图片程序打开该图片，网页只要求人工确认内容正确；自动打开失败时，日志会显示图片完整路径供手动查看。
 
 ## 六、轮次要求
 
@@ -227,7 +268,9 @@ qc/self_check.md
 
 ## 十、失败后恢复
 
-网页控制台或后台流程意外关闭但任务尚未交付时，重新双击 `run-task.cmd`，在对应任务卡点击“启动 / 恢复任务”。程序会根据任务状态和 `session_id.txt` 恢复原 Claude session，不重新创建另一个任务。
+网页控制台或后台流程意外关闭但任务尚未交付时，重新双击 `label-job.exe`；源码方式则重新双击 `run-task.cmd`。在对应任务卡点击“启动 / 恢复任务”，程序会根据任务状态和 `session_id.txt` 恢复原 Claude session，不重新创建另一个任务。
+
+如果在第一轮尚未完成、`session_id.txt` 仍为空时中断，程序会从该任务独立的临时状态文件恢复原 session，并校验任务目录、manifest 和 Claude 本地 JSONL 轨迹路径，避免跨任务混用 session。只有原 Claude 本地轨迹确实不存在或任务标识不匹配时才拒绝自动恢复。
 
 任务卡可以展开“运行日志”查看构建或质检错误。缺少截图、入口不正确或页面构建失败时，程序保持任务目录，不生成正式 ZIP，修正后再次恢复即可。
 
