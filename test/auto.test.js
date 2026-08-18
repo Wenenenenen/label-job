@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -23,6 +23,7 @@ import { cleanCrashDumpFiles } from '../src/cleanup.js';
 import { MIN_ROUNDS } from '../src/constants.js';
 import { makeEntryOfflineRunnable } from '../src/offline.js';
 import { readJson, writeJson, writeManifestJson } from '../src/utils.js';
+import { createTaskZip } from '../src/zip.js';
 
 test('能够定位 Claude 当前工作目录对应的日志目录', () => {
   const encoded = encodeClaudeProjectDirectory('E:\\WorkSpace\\jianzhi\\2d3d\\41162035\\workspace\\src');
@@ -195,6 +196,37 @@ test('第一轮中断后能够从任务状态恢复原 Claude session', async ()
     assert.equal(resumed.sessionId, sessionId);
     assert.equal(resumed.taskDirectory, taskDirectory);
     assert.equal(resumed.transcriptPath, transcriptPath);
+    await writeFile(`${taskDirectory}.zip`, '旧交付包', 'utf8');
+    assert.equal(
+      await findResumableSession(config, configDirectory, statePath, { homeDirectory }),
+      null,
+    );
+    const reworkSession = await findResumableSession(
+      config,
+      configDirectory,
+      statePath,
+      { homeDirectory, allowDelivered: true },
+    );
+    assert.equal(reworkSession.sessionId, sessionId);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('返修重新打包时安全替换旧 ZIP', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'label-job-rework-zip-'));
+  try {
+    const taskDirectory = path.join(root, '8');
+    const output = `${taskDirectory}.zip`;
+    await mkdir(path.join(taskDirectory, 'workspace', 'dist'), { recursive: true });
+    await writeFile(path.join(taskDirectory, 'workspace', 'dist', 'index.html'), '<title>返修版本</title>', 'utf8');
+    await writeFile(output, '旧交付包', 'utf8');
+    assert.equal(await createTaskZip(taskDirectory, output, { force: true }), output);
+    assert.notEqual(await readFile(output, 'utf8'), '旧交付包');
+    const leftovers = (await readdir(root)).filter(
+      (name) => name.includes('.rework-') || name.includes('.pre-rework-'),
+    );
+    assert.deepEqual(leftovers, []);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

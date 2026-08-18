@@ -1000,7 +1000,8 @@ export async function findResumableSession(config, configDirectory, statePath = 
   try {
     const taskRoot = resolveFromConfig(configDirectory, config.task_root);
     const taskDirectory = path.join(taskRoot, config.task_id);
-    if (!await pathExists(taskDirectory) || await pathExists(`${taskDirectory}.zip`)) return null;
+    if (!await pathExists(taskDirectory)
+      || (!options.allowDelivered && await pathExists(`${taskDirectory}.zip`))) return null;
     const manifest = await readJson(path.join(taskDirectory, 'manifest.json'));
     if (String(manifest.task_id) !== String(config.task_id)
       || manifest.track !== config.track
@@ -1184,7 +1185,7 @@ async function finalizeTask(context) {
     zip = await createTaskZip(
       context.taskDirectory,
       `${context.taskDirectory}.zip`,
-      { force: false },
+      { force: context.rework === true },
     );
     console.log(`正式 ZIP 已生成：${zip}`);
   }
@@ -1234,11 +1235,17 @@ async function prepareTask(config, configDirectory) {
   return result.taskDirectory;
 }
 
-async function runAutomaticTaskCore(configPath) {
+async function runAutomaticTaskCore(configPath, options = {}) {
   const absoluteConfig = path.resolve(configPath);
   const configDirectory = path.dirname(absoluteConfig);
   const config = await readJson(absoluteConfig);
   validateConfig(config);
+  const rework = options.rework === true;
+  const configuredTaskRoot = resolveFromConfig(configDirectory, config.task_root);
+  const configuredTaskDirectory = path.join(configuredTaskRoot, config.task_id);
+  if (rework && !await pathExists(`${configuredTaskDirectory}.zip`)) {
+    throw new Error(`返修任务没有已交付 ZIP：${configuredTaskDirectory}.zip`);
+  }
   const [claudeEnvironment, browsers] = await Promise.all([
     inspectClaudeEnvironment(),
     findInstalledBrowsers(),
@@ -1267,7 +1274,12 @@ async function runAutomaticTaskCore(configPath) {
   const attachedSession = await findAttachableSession(config, configDirectory, statePath);
   const resumableSession = attachedSession
     ? null
-    : await findResumableSession(config, configDirectory, statePath);
+    : await findResumableSession(config, configDirectory, statePath, {
+      allowDelivered: rework,
+    });
+  if (rework && !attachedSession && !resumableSession) {
+    throw new Error('返修无法恢复原 Claude session，请确认 session_id.txt 和本机 Claude JSONL 轨迹仍然存在');
+  }
   let taskDirectory;
   let sessionId;
   let launched;
@@ -1322,6 +1334,7 @@ async function runAutomaticTaskCore(configPath) {
     processedTranscriptRounds: new Set(savedState.processed_transcript_rounds ?? []),
     evidenceRound: Number(savedState.evidence_rounds ?? 0),
     latestAnalysis: null,
+    rework,
   };
   await writeJson(statePath, {
     ...savedState,
@@ -1341,6 +1354,10 @@ async function runAutomaticTaskCore(configPath) {
   } else {
     console.log(`Claude 已在独立窗口启动，PID：${launched.processId}`);
   }
+  if (rework) {
+    console.log(`返修模式已恢复原 session，将从第 ${context.evidenceRound + 1} 轮继续。`);
+    console.log('请在 Claude 窗口发送本轮返修 Prompt，然后在网页控制台确认已发送。');
+  }
   console.log('本任务使用人工确认模式，监控程序不会自动判断 Prompt、Claude 完成状态或总轮次。');
   await runManualConfirmationLoop(context);
   childState.exitCode = 0;
@@ -1348,6 +1365,9 @@ async function runAutomaticTaskCore(configPath) {
   let finalResult;
   try {
     finalResult = await finalizeTask(context);
+    if (rework && finalResult.zip) {
+      await rm(path.join(configDirectory, 'rework-state.json'), { force: true });
+    }
   } finally {
     await rm(launched.wrapperPath, { force: true }).catch(() => {});
     await rm(launched.statusPath, { force: true }).catch(() => {});
@@ -1362,9 +1382,9 @@ async function runAutomaticTaskCore(configPath) {
   };
 }
 
-export async function runAutomaticTask(configPath) {
+export async function runAutomaticTask(configPath, options = {}) {
   try {
-    return await runAutomaticTaskCore(configPath);
+    return await runAutomaticTaskCore(configPath, options);
   } finally {
     closeInteractiveTerminal();
     if (activeMonitorLockPath) {

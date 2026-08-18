@@ -44,10 +44,17 @@ test('网页控制台能够启动、返回任务列表且前端脚本语法有�
     assert.match(html, /class="compact-task"/u);
     assert.match(html, /\.compact-task\{width:auto;min-width:92px/u);
     assert.match(html, /white-space:nowrap;overflow:visible;text-overflow:clip/u);
-    assert.match(html, /function collapseDelivered/u);
-    assert.match(html, /function expandDelivered/u);
+    assert.match(html, /function collapseTask/u);
+    assert.match(html, /function expandTask/u);
+    assert.match(html, /return buttons\+'<button onclick="collapseTask/u);
+    assert.match(html, /const compactTasks=tasks\.filter\(task=>collapsedTasks\.has/u);
     assert.match(html, /<details class="logs-panel"'\+logOpen/u);
-    assert.match(html, /delivery_complete\|\|task\.zip_exists/u);
+    assert.match(html, /function reworkTask/u);
+    assert.match(html, />返修<\/button>/u);
+    assert.match(html, /task\.rework_pending/u);
+    assert.match(html, /JSON\.stringify\(mode\?\{mode\}:\{\}\)/u);
+    assert.match(html, /startTask\(id,'rework'\)/u);
+    assert.match(html, /runtime\?\.delivery_complete\|\|\(!task\.rework_pending/u);
     const data = await (await fetch(`${url}/api/tasks`)).json();
     assert.ok(Array.isArray(data.tasks));
 

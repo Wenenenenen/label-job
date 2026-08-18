@@ -78,10 +78,12 @@ async function commandDashboard(args) {
 }
 
 async function commandAuto(args) {
-  const { positional } = parseOptions(args);
+  const { positional, options } = parseOptions(args);
   const configPath = positional[0];
   if (!configPath) throw new Error('缺少任务配置 JSON 路径');
-  const result = await runAutomaticTask(path.resolve(configPath));
+  const result = await runAutomaticTask(path.resolve(configPath), {
+    rework: Boolean(options.rework),
+  });
   console.log(`自动作业结束：${result.task_directory}`);
   if (result.zip) console.log(`交付包：${result.zip}`);
   if (result.report.summary.error > 0) process.exitCode = 2;

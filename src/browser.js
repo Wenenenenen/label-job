@@ -33,6 +33,7 @@ export async function verifyBrowser(taskDirectory, options = {}) {
     options.output ?? 'screenshots/final_screenshot.auto.png',
   );
   await ensureDirectory(path.dirname(output));
+  await rm(output, { force: true });
   const profile = await mkdtemp(path.join(os.tmpdir(), 'label-job-browser-'));
   const args = [
     '--headless=new',

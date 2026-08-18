@@ -17,6 +17,7 @@ const toolRoot = applicationRoot;
 const jobsRoot = path.join(toolRoot, 'jobs');
 const legacyConfigPath = path.join(toolRoot, 'task-config.json');
 const legacyPromptPath = path.join(toolRoot, 'original-prompt.md');
+const REWORK_STATE_FILE = 'rework-state.json';
 const activeTasks = new Map();
 const creatingProfiles = new Map();
 
@@ -94,6 +95,7 @@ function publicRuntime(runtime) {
     logs: runtime.logs.slice(-30000),
     instruction: runtime.instruction,
     delivery_complete: runtime.deliveryComplete,
+    rework: runtime.rework,
     started_at: runtime.startedAt,
   };
 }
@@ -117,6 +119,7 @@ async function taskSummary(taskId) {
   const profileDirectory = path.join(jobsRoot, taskId);
   const configPath = path.join(profileDirectory, 'task-config.json');
   const promptPath = path.join(profileDirectory, 'original-prompt.md');
+  const reworkStatePath = path.join(profileDirectory, REWORK_STATE_FILE);
   const config = await readJson(configPath);
   const configMetadata = await stat(configPath);
   const createdAtMilliseconds = configMetadata.birthtimeMs || configMetadata.ctimeMs || configMetadata.mtimeMs;
@@ -140,6 +143,7 @@ async function taskSummary(taskId) {
     task_directory: taskDirectory,
     task_exists: await pathExists(taskDirectory),
     zip_exists: await pathExists(`${taskDirectory}.zip`),
+    rework_pending: await pathExists(reworkStatePath),
     prompt_ready: await pathExists(promptPath),
     runtime: publicRuntime(activeTasks.get(taskId)),
   };
@@ -232,11 +236,27 @@ async function saveTaskDetail(taskId, body) {
   return await taskDetail(taskId);
 }
 
-function startTask(taskId) {
+async function startTask(taskId, options = {}) {
   const existing = activeTasks.get(taskId);
   if (existing?.running) throw new Error('该任务已经在运行');
-  const configPath = path.join(jobsRoot, taskId, 'task-config.json');
+  const profileDirectory = path.join(jobsRoot, taskId);
+  const configPath = path.join(profileDirectory, 'task-config.json');
+  const reworkStatePath = path.join(profileDirectory, REWORK_STATE_FILE);
+  const pendingRework = await pathExists(reworkStatePath);
+  const rework = options.rework === true || pendingRework;
+  if (options.rework === true) {
+    const summary = await taskSummary(taskId);
+    if (!summary.zip_exists || summary.rework_pending) {
+      throw new Error(summary.rework_pending ? '该任务已经处于返修状态' : '只有已生成交付包的任务才能返修');
+    }
+    await writeJson(reworkStatePath, {
+      task_id: taskId,
+      started_at: new Date().toISOString(),
+      previous_zip: `${summary.task_directory}.zip`,
+    });
+  }
   const invocation = automaticTaskInvocation(configPath);
+  if (rework) invocation.args.push('--rework');
   const child = spawn(invocation.command, invocation.args, {
     cwd: toolRoot,
     env: { ...process.env, LABEL_JOB_WEB_CONTROL: '1' },
@@ -247,13 +267,14 @@ function startTask(taskId) {
     child,
     running: true,
     action: null,
-    phase: '正在启动任务',
+    phase: rework ? '正在启动返修' : '正在启动任务',
     exitCode: null,
     error: null,
     logs: '',
     actionBuffer: '',
     instruction: '',
     deliveryComplete: false,
+    rework,
     startedAt: new Date().toISOString(),
   };
   activeTasks.set(taskId, runtime);
@@ -290,7 +311,9 @@ function startTask(taskId) {
     runtime.running = false;
     runtime.action = null;
     runtime.exitCode = code;
-    runtime.phase = code === 0 ? '任务已完成' : '任务未完成';
+    runtime.phase = code === 0
+      ? (runtime.rework ? '返修已完成' : '任务已完成')
+      : (runtime.rework ? '返修未完成' : '任务未完成');
   });
   return publicRuntime(runtime);
 }
@@ -353,7 +376,10 @@ async function apiRouter(request, response, url) {
     return sendJson(response, 200, await saveTaskDetail(taskId, await readRequestJson(request)));
   }
   if (request.method === 'POST' && operation === 'start') {
-    return sendJson(response, 200, startTask(taskId));
+    const body = await readRequestJson(request);
+    return sendJson(response, 200, await startTask(taskId, {
+      rework: body.mode === 'rework',
+    }));
   }
   if (request.method === 'POST' && operation === 'action') {
     const body = await readRequestJson(request);
@@ -377,18 +403,19 @@ const DASHBOARD_HTML = `<!doctype html>
 <main class="layout"><div class="toolbar"><button class="primary" onclick="newTask()">新建任务</button><button onclick="loadTasks()">刷新状态</button></div><section id="deliveredShelf" class="delivered-shelf"></section><section id="grid" class="grid"></section></main>
 <dialog id="editor"><h2 id="editorTitle">任务配置</h2><label>task-config.json</label><textarea id="configText"></textarea><label>平台原始 Prompt</label><textarea id="promptText"></textarea><div class="modal-actions"><button onclick="editor.close()">取消</button><button class="primary" onclick="saveEditor()">保存</button></div></dialog>
 <script>
-let tasks=[];let editingId=null;let renderSignature='';const collapsedLogs=new Set();const collapsedDelivered=new Set(JSON.parse(localStorage.getItem('label-job-collapsed-delivered')||'[]').map(String));const deliveredShelf=document.querySelector('#deliveredShelf');const grid=document.querySelector('#grid');const editor=document.querySelector('#editor');
+let tasks=[];let editingId=null;let renderSignature='';const collapsedLogs=new Set();const collapsedTasks=new Set(JSON.parse(localStorage.getItem('label-job-collapsed-delivered')||'[]').map(String));const deliveredShelf=document.querySelector('#deliveredShelf');const grid=document.querySelector('#grid');const editor=document.querySelector('#editor');
 async function api(url,options={}){const response=await fetch(url,{headers:{'Content-Type':'application/json'},...options});const data=await response.json();if(!response.ok)throw new Error(data.error||'请求失败');return data}
 function escapeHtml(value){return String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))}
-function actionButtons(task){const runtime=task.runtime;if(runtime?.delivery_complete||task.zip_exists)return '<button class="good" disabled>交付包已生成</button><button onclick="collapseDelivered('+task.task_id+')">收起</button>';if(!runtime?.running)return '<button class="good" onclick="startTask('+task.task_id+')">启动 / 恢复任务</button><button onclick="editTask('+task.task_id+')">编辑配置与 Prompt</button>';if(!runtime.action)return '<button disabled>后台处理中…</button>';if(runtime.action==='entry_file')return '<input id="entry-'+task.task_id+'" placeholder="例如 pages/main.html" style="flex:1;min-width:190px"><button class="primary" onclick="submitEntry('+task.task_id+')">确认入口</button>';if(runtime.action==='rounds_complete')return '<button class="good" onclick="act('+task.task_id+',&quot;rounds_complete&quot;,&quot;Y&quot;)">Y，全部完成</button><button class="warn" onclick="act('+task.task_id+',&quot;rounds_complete&quot;,&quot;N&quot;)">N，继续下一轮</button>';return '<button class="primary" onclick="act('+task.task_id+',&quot;'+runtime.action+'&quot;)">'+escapeHtml(runtime.action_label)+'</button>'}
+function actionButtons(task){const runtime=task.runtime;let buttons;if(isDelivered(task))buttons='<button class="good" disabled>交付包已生成</button><button class="warn" onclick="reworkTask('+task.task_id+')">返修</button>';else if(!runtime?.running)buttons='<button class="good" onclick="startTask('+task.task_id+')">'+(task.rework_pending?'启动 / 恢复返修':'启动 / 恢复任务')+'</button><button onclick="editTask('+task.task_id+')">编辑配置与 Prompt</button>';else if(!runtime.action)buttons='<button disabled>后台处理中…</button>';else if(runtime.action==='entry_file')buttons='<input id="entry-'+task.task_id+'" placeholder="例如 pages/main.html" style="flex:1;min-width:190px"><button class="primary" onclick="submitEntry('+task.task_id+')">确认入口</button>';else if(runtime.action==='rounds_complete')buttons='<button class="good" onclick="act('+task.task_id+',&quot;rounds_complete&quot;,&quot;Y&quot;)">Y，全部完成</button><button class="warn" onclick="act('+task.task_id+',&quot;rounds_complete&quot;,&quot;N&quot;)">N，继续下一轮</button>';else buttons='<button class="primary" onclick="act('+task.task_id+',&quot;'+runtime.action+'&quot;)">'+escapeHtml(runtime.action_label)+'</button>';return buttons+'<button onclick="collapseTask('+task.task_id+')">收起</button>'}
 function rememberLogState(event,id){if(event.target.open)collapsedLogs.delete(String(id));else collapsedLogs.add(String(id))}
-function saveCollapsedDelivered(){localStorage.setItem('label-job-collapsed-delivered',JSON.stringify([...collapsedDelivered]))}
-function collapseDelivered(id){collapsedDelivered.add(String(id));saveCollapsedDelivered();render()}
-function expandDelivered(id){collapsedDelivered.delete(String(id));saveCollapsedDelivered();render()}
-function isDelivered(task){return Boolean(task.runtime?.delivery_complete||task.zip_exists)}
-function render(){if(!tasks.length){deliveredShelf.innerHTML='';grid.innerHTML='<div class="empty">暂无任务，点击“新建任务”开始。</div>';return}const compactTasks=tasks.filter(task=>isDelivered(task)&&collapsedDelivered.has(String(task.task_id)));deliveredShelf.innerHTML=compactTasks.map(task=>'<button class="compact-task" onclick="expandDelivered('+task.task_id+')" title="点击展开任务 '+escapeHtml(task.task_id)+'">'+escapeHtml(task.task_id)+'</button>').join('');const visibleTasks=tasks.filter(task=>!compactTasks.includes(task));grid.innerHTML=visibleTasks.map(task=>{const runtime=task.runtime;const percent=task.minimum_rounds?Math.min(100,task.rounds/task.minimum_rounds*100):0;const logs=runtime?.logs||'暂无运行日志';const logOpen=collapsedLogs.has(String(task.task_id))?'':' open';const delivered=isDelivered(task);return '<article class="card"><div class="title"><div><div class="id">'+escapeHtml(task.task_id)+'</div><div class="meta">'+escapeHtml((task.track||'').toUpperCase())+' · '+escapeHtml(task.level)+' · '+escapeHtml(task.scene||'未填写场景')+'</div></div><span class="badge">'+(delivered?'已交付':runtime?.running?'运行中':'待启动')+'</span></div><div>轮次 '+task.rounds+' / '+(task.minimum_rounds??'-')+'</div><div class="progress"><i style="width:'+percent+'%"></i></div><div class="phase">'+escapeHtml(delivered?'交付包已生成':runtime?.phase||'等待启动')+(runtime?.instruction&&!delivered?'<br><small>'+escapeHtml(runtime.instruction)+'</small>':'')+'</div><div class="actions">'+actionButtons(task)+'</div><details class="logs-panel"'+logOpen+' ontoggle="rememberLogState(event,'+task.task_id+')"><summary>运行日志</summary><div class="logs">'+escapeHtml(logs)+'</div></details></article>'}).join('')}
+function saveCollapsedTasks(){localStorage.setItem('label-job-collapsed-delivered',JSON.stringify([...collapsedTasks]))}
+function collapseTask(id){collapsedTasks.add(String(id));saveCollapsedTasks();render()}
+function expandTask(id){collapsedTasks.delete(String(id));saveCollapsedTasks();render()}
+function isDelivered(task){return Boolean(task.runtime?.delivery_complete||(!task.rework_pending&&!task.runtime?.running&&task.zip_exists))}
+function render(){if(!tasks.length){deliveredShelf.innerHTML='';grid.innerHTML='<div class="empty">暂无任务，点击“新建任务”开始。</div>';return}const compactTasks=tasks.filter(task=>collapsedTasks.has(String(task.task_id)));deliveredShelf.innerHTML=compactTasks.map(task=>'<button class="compact-task" onclick="expandTask('+task.task_id+')" title="点击展开任务 '+escapeHtml(task.task_id)+'">'+escapeHtml(task.task_id)+'</button>').join('');const visibleTasks=tasks.filter(task=>!compactTasks.includes(task));grid.innerHTML=visibleTasks.map(task=>{const runtime=task.runtime;const percent=task.minimum_rounds?Math.min(100,task.rounds/task.minimum_rounds*100):0;const logs=runtime?.logs||'暂无运行日志';const logOpen=collapsedLogs.has(String(task.task_id))?'':' open';const delivered=isDelivered(task);const reworking=task.rework_pending||runtime?.rework;return '<article class="card"><div class="title"><div><div class="id">'+escapeHtml(task.task_id)+'</div><div class="meta">'+escapeHtml((task.track||'').toUpperCase())+' · '+escapeHtml(task.level)+' · '+escapeHtml(task.scene||'未填写场景')+'</div></div><span class="badge">'+(delivered?'已交付':reworking?'返修中':runtime?.running?'运行中':'待启动')+'</span></div><div>轮次 '+task.rounds+' / '+(task.minimum_rounds??'-')+'</div><div class="progress"><i style="width:'+percent+'%"></i></div><div class="phase">'+escapeHtml(delivered?'交付包已生成':runtime?.phase||(reworking?'等待恢复返修':'等待启动'))+(runtime?.instruction&&!delivered?'<br><small>'+escapeHtml(runtime.instruction)+'</small>':'')+'</div><div class="actions">'+actionButtons(task)+'</div><details class="logs-panel"'+logOpen+' ontoggle="rememberLogState(event,'+task.task_id+')"><summary>运行日志</summary><div class="logs">'+escapeHtml(logs)+'</div></details></article>'}).join('')}
 async function loadTasks(){try{const next=(await api('/api/tasks')).tasks;tasks=next;const signature=JSON.stringify(next);if(signature!==renderSignature&&!editor.open&&!document.querySelector('.actions input:focus')){render();renderSignature=signature}}catch(error){alert(error.message)}}
-async function startTask(id){try{await api('/api/tasks/'+id+'/start',{method:'POST'});await loadTasks()}catch(error){alert(error.message)}}
+async function startTask(id,mode){try{await api('/api/tasks/'+id+'/start',{method:'POST',body:JSON.stringify(mode?{mode}:{})});await loadTasks()}catch(error){alert(error.message)}}
+async function reworkTask(id){if(!confirm('确认对任务 '+id+' 发起返修？程序会恢复原 Claude session，并在新质检通过后更新正式 ZIP。'))return;collapsedTasks.delete(String(id));saveCollapsedTasks();await startTask(id,'rework')}
 async function act(id,action,value){try{await api('/api/tasks/'+id+'/action',{method:'POST',body:JSON.stringify({action,value})});await loadTasks()}catch(error){alert(error.message)}}
 async function submitEntry(id){const input=document.querySelector('#entry-'+id);await act(id,'entry_file',input?.value)}
 async function newTask(){const id=prompt('请输入平台分包 ID');if(!id)return;try{await api('/api/tasks',{method:'POST',body:JSON.stringify({task_id:id.trim()})});await loadTasks();await editTask(id.trim())}catch(error){alert(error.message)}}
