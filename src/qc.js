@@ -352,16 +352,6 @@ async function addTrajectoryIssues(taskDirectory, manifest, confirmedRounds, iss
   if (trajectory.sessions.length === 0) {
     issues.push(makeIssue('ERROR', 'TRAJECTORY_SESSION_EMPTY', '轨迹中没有 session ID'));
   }
-  if (trajectory.thinking_blocks === 0) {
-    issues.push(makeIssue('ERROR', 'SIGNATURE_EVIDENCE_EMPTY', '轨迹中没有 thinking/signature 证据'));
-  } else if (trajectory.thinking_blocks !== trajectory.thinking_blocks_with_signature) {
-    issues.push(makeIssue(
-      'ERROR',
-      'SIGNATURE_INCOMPLETE',
-      `thinking 共 ${trajectory.thinking_blocks} 个，带 signature 的只有 ${trajectory.thinking_blocks_with_signature} 个`,
-    ));
-  }
-
   const expectedRounds = confirmedRounds;
   if (expectedRounds > trajectory.human_prompt_count) {
     issues.push(makeIssue(

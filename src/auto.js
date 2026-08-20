@@ -704,7 +704,7 @@ async function writeCompletedSelfCheck(taskDirectory, rounds) {
 
 - [√] 代码可运行，dist 入口已通过 file:// 验证
 - [√] 原始需求 Prompt 与轨迹首轮一致
-- [√] 真实轨迹完整归档，signature 已检查
+- [√] 真实轨迹完整归档
 - [√] 有效轮次达到任务等级要求
 - [√] 页面功能效果已检查
 - [√] 最终程序效果截图

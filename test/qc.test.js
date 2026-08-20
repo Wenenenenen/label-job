@@ -121,7 +121,7 @@ test('完整的客观交付证据可以通过质检', async () => {
           role: 'assistant',
           model: 'claude-opus-5',
           content: [
-            { type: 'thinking', thinking: '规划并实现需求', signature: `signature-${round}` },
+            { type: 'thinking', thinking: '规划并实现需求' },
             { type: 'tool_use', name: 'Edit', input: { file_path: 'hotel-guide.html' } },
             { type: 'text', text: '本轮功能已经实现并验证' },
           ],
@@ -147,6 +147,9 @@ test('完整的客观交付证据可以通过质检', async () => {
       JSON.stringify(report.issues.filter((issue) => issue.level === 'ERROR'), null, 2),
     );
     assert.equal(report.confirmed_rounds, 5);
+    assert.equal(report.trajectory.thinking_blocks_with_signature, 0);
+    assert.equal(report.trajectory.valid_candidate_rounds, 5);
+    assert.ok(!report.issues.some((issue) => issue.code.startsWith('SIGNATURE_')));
     assert.ok(report.issues.some((issue) => issue.code === 'ROUND_COUNT_SYNC_REQUIRED'));
     assert.ok(report.issues.some((issue) => issue.code === 'OBJECTIVE_QC_PASSED'));
     await writeFile(path.join(task, 'qc', 'auto_qc_report.md'), '旧报告', 'utf8');

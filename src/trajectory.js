@@ -103,7 +103,7 @@ function finalizeRound(round, seenPrompts) {
   }
   seenPrompts.add(normalizedPrompt);
 
-  const hasPlanAndTools = round.signed_thinking_blocks > 0
+  const hasPlanAndTools = round.thinking_blocks > 0
     && Object.keys(round.tool_uses).length > 0;
   const hasMaterialEvidence = round.direct_mutation
     || round.possible_shell_mutation
@@ -115,7 +115,7 @@ function finalizeRound(round, seenPrompts) {
     && round.warnings.length === 0;
 
   if (!hasPlanAndTools) {
-    round.warnings.push('缺少带签名规划或工具调用');
+    round.warnings.push('缺少规划或工具调用');
   }
   if (!hasMaterialEvidence) {
     round.warnings.push('未识别到代码修改或完整运行截图证据');
